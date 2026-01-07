@@ -1,0 +1,454 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Interactive RBL Log Explorer</title>
+  <style>
+    :root{
+      --bg0:#050a13;
+      --bg1:#0c1b35;
+      --panel:rgba(255,255,255,.03);
+      --border:rgba(120,170,255,.2);
+      --border-active:rgba(0,255,210,.28);
+      --txt:rgba(235,245,255,.92);
+      --txt-muted:rgba(235,245,255,.65);
+      --accent:rgba(0,255,210,.85);
+      --warning:rgba(255,120,0,.85);
+      --radius:18px;
+    }
+    *{ box-sizing:border-box; }
+    body{
+      margin:0;
+      min-height:100vh;
+      font-family: ui-sans-serif, -apple-system, Segoe UI, Roboto, Arial;
+      color:var(--txt);
+      background:
+        radial-gradient(1000px 600px at 25% 20%, rgba(90,160,255,.15), transparent 60%),
+        radial-gradient(900px 600px at 78% 30%, rgba(0,255,210,.10), transparent 60%),
+        linear-gradient(180deg, var(--bg0), var(--bg1));
+      padding:18px;
+      overflow-x:hidden;
+    }
+    .wrap{ max-width:1280px; margin:0 auto; }
+    /* Top panel */
+    .top{ display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; padding:14px; border:1px solid var(--border); background:var(--panel); border-radius:20px; box-shadow:0 20px 70px rgba(0,0,0,.35); backdrop-filter:blur(12px); }
+    .title b{ font-size:16px; }
+    .title span{ font-size:12px; color:var(--txt-muted); }
+    .controls{ display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+    .btn, .toggle{ font-size:12px; padding:8px 12px; border-radius:12px; border:1px solid var(--border); background:rgba(0,0,0,.22); cursor:pointer; user-select:none; }
+    .btn:hover{ border-color:rgba(120,170,255,.35); }
+    .toggle{ display:flex; align-items:center; gap:6px; color:var(--txt-muted); }
+    .toggle .dot{ width:10px; height:10px; border-radius:50%; background:rgba(255,255,255,.18); border:1px solid rgba(255,255,255,.18); }
+    .toggle.on{ color:var(--accent); }
+    .toggle.on .dot{ background:var(--accent); border-color:rgba(0,255,210,.45); }
+
+    /* Layout */
+    .grid{ margin-top:16px; display:grid; grid-template-columns: 1fr 300px; gap:18px; }
+    /* Track container */
+    .tracks{ position:relative; border:1px solid var(--border); border-radius:22px; background:var(--panel); box-shadow:0 20px 70px rgba(0,0,0,.35); overflow:hidden; }
+    .row{ height:720px; display:grid; grid-template-columns: 1fr 1fr 1fr; gap:14px; padding:16px; }
+    /* Track card */
+    .track{ position:relative; border-radius:var(--radius); border:1px solid var(--border); overflow:hidden; background:rgba(0,0,0,.18); cursor: grab; transition:opacity .22s ease, transform .22s ease, border-color .22s ease; }
+    .track img{ position:absolute; top:0; left:0; width:100%; height:100%; object-fit: contain; /* prevents cropping */ object-position: top center; user-select:none; -webkit-user-drag:none; will-change: transform; image-rendering: crisp-edges; }
+    .track .label{ position:absolute; left:10px; top:10px; padding:7px 9px; font-size:12px; border-radius:999px; border:1px solid rgba(120,170,255,.15); background:rgba(0,0,0,.25); color:var(--txt-muted); z-index:4; backdrop-filter:blur(10px); user-select:none; }
+    /* highlight on hover */
+    .tracks.focus .track{ opacity:.18; transform:scale(.985); filter:saturate(.9) contrast(.98); }
+    .tracks.focus .track.active{ opacity:1!important; transform:scale(1.02)!important; border-color:var(--border-active); filter:none; }
+    /* crosshair line */
+    .cross{ position:absolute; left:0; right:0; height:1px; background:rgba(255,255,255,.45); pointer-events:none; opacity:0; z-index:9; }
+    .depthTag{ position:absolute; left:50%; transform:translate(-50%,-50%); padding:6px 8px; font-size:12px; border-radius:8px; border:1px solid rgba(120,170,255,.18); background:rgba(0,0,0,.35); pointer-events:none; opacity:0; z-index:10; backdrop-filter:blur(10px); }
+
+    /* markers */
+    .marker{ position:absolute; left:8px; right:8px; pointer-events:none; }
+    .marker .line{ position:absolute; left:0; right:0; height:2px; background:var(--warning); box-shadow:0 0 18px rgba(255,120,0,.18); }
+    .marker .chip{ position:absolute; left:0; top:-18px; padding:6px 8px; font-size:11px; border-radius:8px; border:1px solid rgba(255,120,0,.22); background:rgba(0,0,0,.45); color:var(--txt); backdrop-filter:blur(10px); max-width:80%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+
+    /* Tool panel */
+    .toolPanel{ border:1px solid var(--border); border-radius:22px; background:var(--panel); box-shadow:0 20px 70px rgba(0,0,0,.35); padding:16px; overflow:hidden; display:flex; flex-direction:column; gap:12px; }
+    .toolBox{ flex:1; position:relative; border-radius:18px; border:1px solid var(--border); background:rgba(0,0,0,.18); display:flex; justify-content:center; align-items:center; overflow:hidden; cursor:pointer; }
+    .toolBox img{ max-width:100%; max-height:100%; object-fit:contain; image-rendering: crisp-edges; }
+    .toolBox .enlarged{ position:fixed; inset:10%; border-radius:20px; border:1px solid var(--border); background:rgba(15,20,35,.96); box-shadow:0 30px 100px rgba(0,0,0,.7); display:none; z-index:999; align-items:center; justify-content:center; padding:20px; }
+    .toolBox .enlarged img{ max-width:90%; max-height:90%; }
+    .toolBox .enlarged.show{ display:flex; }
+
+    .toolHint{ font-size:12px; color:var(--txt-muted); }
+
+    /* Legend checkboxes */
+    .legend{ display:flex; flex-direction:column; gap:4px; margin-top:8px; }
+    .legend label{ display:flex; align-items:center; gap:6px; font-size:12px; color:var(--txt-muted); user-select:none; cursor:pointer; }
+
+    /* Modal for note input */
+    .modal{ position:fixed; inset:0; background:rgba(0,0,0,.55); display:none; align-items:center; justify-content:center; padding:20px; z-index:1000; }
+    .modal.show{ display:flex; }
+    .modalCard{ width:min(520px,95vw); border-radius:18px; border:1px solid var(--border); background:rgba(10,20,35,.92); box-shadow:0 30px 100px rgba(0,0,0,.7); padding:16px; display:flex; flex-direction:column; gap:10px; }
+    .modalCard h3{ margin:0; font-size:14px; }
+    .modalCard textarea{ width:100%; height:90px; resize:none; border-radius:12px; border:1px solid rgba(120,170,255,.18); background:rgba(0,0,0,.25); color:var(--txt); padding:10px; outline:none; }
+    .modalCard .actions{ display:flex; gap:8px; justify-content:flex-end; }
+    .modalCard button{ font-size:12px; padding:8px 10px; border-radius:12px; border:1px solid var(--border); background:rgba(0,0,0,.30); color:var(--txt); cursor:pointer; }
+    .modalCard button:hover{ border-color:rgba(120,170,255,.35); }
+    @media (max-width: 1000px){
+      .grid{ grid-template-columns:1fr; }
+      .row{ height:600px; }
+    }
+  </style>
+</head>
+
+<body>
+  <div class="wrap">
+    <!-- Top controls -->
+    <div class="top">
+      <div class="title">
+        <b>Interactive RBL Log Explorer</b>
+        <span>Zoom/pan, crosshair depth, markers, track expansion, tool expansion</span>
+      </div>
+      <div class="controls">
+        <!-- sync toggle -->
+        <div id="syncToggle" class="toggle on">
+          <span class="dot"></span><span>Sync Zoom/Pan</span>
+        </div>
+        <!-- reset view -->
+        <div id="resetBtn" class="btn">Reset View</div>
+        <!-- depth range display -->
+        <span style="font-size:12px;color:var(--txt-muted);">Depth range:</span>
+        <span id="depthRange" style="color:var(--accent);font-size:12px;">—</span>
+      </div>
+    </div>
+
+    <!-- Main layout -->
+    <div class="grid">
+      <!-- Tracks area -->
+      <section id="tracks" class="tracks">
+        <!-- crosshair line -->
+        <div id="cross" class="cross"></div>
+        <!-- depth tag -->
+        <div id="depthTag" class="depthTag">Depth: <b>—</b></div>
+
+        <div class="row">
+          <!-- Track 1 -->
+          <div class="track" data-id="t1">
+            <div class="label">Track 1 • Curves</div>
+            <img src="track1.png" alt="Track 1">
+          </div>
+          <!-- Track 2 -->
+          <div class="track" data-id="t2">
+            <div class="label">Track 2 • Texture</div>
+            <img src="track2.png" alt="Track 2">
+          </div>
+          <!-- Track 3 -->
+          <div class="track" data-id="t3">
+            <div class="label">Track 3 • Sector Map</div>
+            <img src="track3.png" alt="Track 3">
+          </div>
+        </div>
+      </section>
+
+      <!-- Tool panel -->
+      <aside class="toolPanel">
+        <div class="toolBox" id="toolBox">
+          <img src="tool.png" alt="Tool">
+          <div class="enlarged" id="toolEnlarged">
+            <img src="tool.png" alt="Tool Enlarged">
+          </div>
+        </div>
+        <div class="toolHint">
+          Double‑click the tool to enlarge. Zoom/pan tracks, expand tracks on double‑click. Hide/show tracks below.
+        </div>
+        <!-- Legend checkboxes -->
+        <div class="legend">
+          <label><input type="checkbox" id="chk1" checked> Track 1</label>
+          <label><input type="checkbox" id="chk2" checked> Track 2</label>
+          <label><input type="checkbox" id="chk3" checked> Track 3</label>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- Modal for marker notes -->
+  <div id="modal" class="modal">
+    <div class="modalCard">
+      <h3>Add marker note</h3>
+      <p id="modalDepth" style="font-size:12px;color:var(--txt-muted);">Depth: —</p>
+      <textarea id="markerNote" placeholder="Enter note here..."></textarea>
+      <div class="actions">
+        <button id="cancelNote">Cancel</button>
+        <button id="saveNote">Save</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+/* Configurable depth range. Adjust to your log values */
+const DEPTH_MIN = 3200;
+const DEPTH_MAX = 3700;
+document.getElementById('depthRange').textContent = `${DEPTH_MIN}–${DEPTH_MAX}`;
+
+/* State objects for each track */
+const trackEls = [...document.querySelectorAll('.track')];
+const state = {};
+const syncBtn = document.getElementById('syncToggle');
+let sync = true;
+
+trackEls.forEach(tr => {
+  const id = tr.dataset.id;
+  const img = tr.querySelector('img');
+  state[id] = {
+    el: tr,
+    imgEl: img,
+    scale: 1,
+    x: 0,
+    y: 0,
+    dragging: false,
+    lastX: 0,
+    lastY: 0,
+    imgW: 1,
+    imgH: 1,
+    viewW: 1,
+    viewH: 1,
+    expanded: false
+  };
+  img.addEventListener('load', () => {
+    const s = state[id];
+    s.imgW = img.naturalWidth;
+    s.imgH = img.naturalHeight;
+    const rect = tr.getBoundingClientRect();
+    s.viewW = rect.width;
+    s.viewH = rect.height;
+    // Fit width
+    s.scale = s.viewW / s.imgW;
+    s.x = 0;
+    s.y = 0;
+    applyTransform(id);
+  });
+});
+
+/* Apply transform to one track */
+function applyTransform(id) {
+  const s = state[id];
+  s.imgEl.style.transform = `translate(${s.x}px,${s.y}px) scale(${s.scale})`;
+}
+
+/* Apply transform to all tracks (sync) */
+function syncTransform(fromId) {
+  const base = state[fromId];
+  trackEls.forEach(tr => {
+    const id = tr.dataset.id;
+    const s = state[id];
+    s.scale = base.scale;
+    s.x = base.x;
+    s.y = base.y;
+    applyTransform(id);
+  });
+}
+
+/* Bounding function to keep image from being dragged away */
+function bound(s) {
+  const w = s.imgW * s.scale;
+  const h = s.imgH * s.scale;
+  const pad = 60;
+  const minX = Math.min(pad, s.viewW - w - pad);
+  const maxX = pad;
+  const minY = Math.min(pad, s.viewH - h - pad);
+  const maxY = pad;
+  s.x = Math.max(minX, Math.min(maxX, s.x));
+  s.y = Math.max(minY, Math.min(maxY, s.y));
+}
+
+/* Sync toggle UI */
+function updateSyncUI() {
+  syncBtn.classList.toggle('on', sync);
+}
+
+/* Zoom on wheel */
+trackEls.forEach(tr => {
+  tr.addEventListener('wheel', ev => {
+    ev.preventDefault();
+    const id = tr.dataset.id;
+    const s = state[id];
+    const rect = tr.getBoundingClientRect();
+    const mx = ev.clientX - rect.left;
+    const my = ev.clientY - rect.top;
+    const zoom = Math.exp(-ev.deltaY * 0.001);
+    const newScale = Math.max(0.2, Math.min(8, s.scale * zoom));
+    const k = newScale / s.scale;
+    s.x = mx - (mx - s.x) * k;
+    s.y = my - (my - s.y) * k;
+    s.scale = newScale;
+    bound(s);
+    applyTransform(id);
+    if (sync) syncTransform(id);
+  }, { passive: false });
+});
+
+/* Drag to pan */
+trackEls.forEach(tr => {
+  tr.addEventListener('mousedown', ev => {
+    const id = tr.dataset.id;
+    const s = state[id];
+    s.dragging = true;
+    s.lastX = ev.clientX;
+    s.lastY = ev.clientY;
+    // highlight
+    document.getElementById('tracks').classList.add('focus');
+    trackEls.forEach(el => el.classList.toggle('active', el === tr));
+  });
+});
+window.addEventListener('mousemove', ev => {
+  trackEls.forEach(tr => {
+    const id = tr.dataset.id;
+    const s = state[id];
+    if (!s.dragging) return;
+    const dx = ev.clientX - s.lastX;
+    const dy = ev.clientY - s.lastY;
+    s.lastX = ev.clientX;
+    s.lastY = ev.clientY;
+    s.x += dx;
+    s.y += dy;
+    bound(s);
+    applyTransform(id);
+    if (sync) syncTransform(id);
+  });
+});
+window.addEventListener('mouseup', () => {
+  trackEls.forEach(tr => {
+    const id = tr.dataset.id;
+    if (state[id].dragging) {
+      state[id].dragging = false;
+      document.getElementById('tracks').classList.remove('focus');
+      trackEls.forEach(el => el.classList.remove('active'));
+    }
+  });
+});
+
+/* Depth crosshair */
+const cross = document.getElementById('cross');
+const depthTag = document.getElementById('depthTag');
+document.getElementById('tracks').addEventListener('mousemove', ev => {
+  const container = document.getElementById('tracks').getBoundingClientRect();
+  const y = ev.clientY - container.top;
+  const topBound = 0;
+  const bottomBound = container.height;
+  const yClamp = Math.max(topBound, Math.min(bottomBound, y));
+  cross.style.opacity = 1;
+  depthTag.style.opacity = 1;
+  cross.style.top = yClamp + 'px';
+  depthTag.style.top = yClamp + 'px';
+  // depth range mapping
+  const ratio = yClamp / container.height;
+  const depth = DEPTH_MIN + (DEPTH_MAX - DEPTH_MIN) * ratio;
+  depthTag.innerHTML = `Depth: <b>${depth.toFixed(1)}</b>`;
+});
+document.getElementById('tracks').addEventListener('mouseleave', () => {
+  cross.style.opacity = 0;
+  depthTag.style.opacity = 0;
+});
+
+/* Marker logic (click to add note) */
+let pendingMarker = null;
+const modal = document.getElementById('modal');
+const modalDepth = document.getElementById('modalDepth');
+const markerNote = document.getElementById('markerNote');
+document.getElementById('tracks').addEventListener('click', ev => {
+  // avoid adding note if clicking legend or tool
+  if (ev.target.closest('aside')) return;
+  // compute depth
+  const container = document.getElementById('tracks').getBoundingClientRect();
+  const y = ev.clientY - container.top;
+  const ratio = y / container.height;
+  const depth = DEPTH_MIN + (DEPTH_MAX - DEPTH_MIN) * ratio;
+  pendingMarker = { y: y, depth: depth };
+  modalDepth.textContent = `Depth: ${depth.toFixed(1)}`;
+  markerNote.value = '';
+  modal.classList.add('show');
+  markerNote.focus();
+});
+document.getElementById('cancelNote').addEventListener('click', () => {
+  modal.classList.remove('show');
+  pendingMarker = null;
+});
+document.getElementById('saveNote').addEventListener('click', () => {
+  if (!pendingMarker) return;
+  const note = markerNote.value.trim() || 'Marker';
+  const marker = document.createElement('div');
+  marker.className = 'marker';
+  marker.style.top = `${pendingMarker.y}px`;
+  const line = document.createElement('div');
+  line.className = 'line';
+  const chip = document.createElement('div');
+  chip.className = 'chip';
+  chip.textContent = `${pendingMarker.depth.toFixed(1)} • ${note}`;
+  marker.appendChild(line);
+  marker.appendChild(chip);
+  document.getElementById('tracks').appendChild(marker);
+  modal.classList.remove('show');
+  pendingMarker = null;
+});
+
+/* Sync toggle */
+syncBtn.addEventListener('click', () => {
+  sync = !sync;
+  updateSyncUI();
+});
+function updateSyncUI() {
+  syncBtn.classList.toggle('on', sync);
+}
+updateSyncUI();
+
+/* Reset view */
+document.getElementById('resetBtn').addEventListener('click', () => {
+  trackEls.forEach(tr => {
+    const id = tr.dataset.id;
+    const s = state[id];
+    s.scale = tr.getBoundingClientRect().width / s.imgW;
+    s.x = 0;
+    s.y = 0;
+    applyTransform(id);
+  });
+});
+
+/* Show/hide tracks via legend */
+['chk1','chk2','chk3'].forEach((chkId, idx) => {
+  const chk = document.getElementById(chkId);
+  chk.addEventListener('change', () => {
+    const tr = trackEls[idx];
+    tr.style.display = chk.checked ? 'block' : 'none';
+  });
+});
+
+/* Track expansion on double click */
+trackEls.forEach(tr => {
+  tr.addEventListener('dblclick', ev => {
+    ev.stopPropagation();
+    const id = tr.dataset.id;
+    const s = state[id];
+    s.expanded = !s.expanded;
+    if (s.expanded) {
+      tr.style.gridColumn = '1 / span 3';
+      tr.style.height = '620px';
+      // hide other tracks
+      trackEls.forEach(el => { if (el !== tr) el.style.display = 'none'; });
+    } else {
+      tr.style.gridColumn = '';
+      tr.style.height = '';
+      // restore hidden tracks (only those that have their checkboxes checked)
+      const chks = [document.getElementById('chk1'), document.getElementById('chk2'), document.getElementById('chk3')];
+      trackEls.forEach((el, idx) => {
+        el.style.display = chks[idx].checked ? 'block' : 'none';
+      });
+    }
+  });
+});
+
+/* Tool expansion on double click */
+const toolBox = document.getElementById('toolBox');
+const toolEnlarged = document.getElementById('toolEnlarged');
+toolBox.addEventListener('dblclick', ev => {
+  ev.stopPropagation();
+  toolEnlarged.classList.toggle('show');
+});
+toolEnlarged.addEventListener('click', () => {
+  toolEnlarged.classList.remove('show');
+});
+</script>
+</body>
+</html>
